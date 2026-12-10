@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { Braces, Code2, Download, LayoutDashboard } from "lucide-react";
+import { Braces, Code2, Download, LayoutDashboard, Plus } from "lucide-react";
 import { projectService } from "@/server/services/project-service";
 import { mutantService } from "@/server/services/mutant-service";
 import { userRepository } from "@/server/repositories/user-repository";
@@ -118,6 +118,13 @@ export default async function ProjectMutantsPage({
                 <Code2 className="size-3.5" aria-hidden /> Browse code
               </Link>
             </Button>
+            {project.isActive ? (
+              <Button asChild size="sm" data-testid="submit-mutant-link">
+                <Link href={routes.projectSubmit(project.githubOwner, project.githubRepository)}>
+                  <Plus className="size-3.5" aria-hidden /> Submit a mutant
+                </Link>
+              </Button>
+            ) : null}
             <Button asChild variant="outline" size="sm" data-testid="export-filtered-json">
               <a href={exportHref} title="Download every mutant matching these filters as JSON">
                 <Download className="size-3.5" aria-hidden /> Export JSON
@@ -150,7 +157,7 @@ export default async function ProjectMutantsPage({
       <MutantTable
         mutants={items}
         showProject={false}
-        emptyDescription="Browse the code and suggest the first mutant for this project."
+        emptyDescription="Browse the code and select a line, or paste a git diff with Submit a mutant."
       />
       <Pagination
         page={filter.page}

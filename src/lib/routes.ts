@@ -36,6 +36,7 @@ export const routes = {
   projectSettings: (owner: string, repo: string) => `/projects/${owner}/${repo}/settings`,
   projectPulls: (owner: string, repo: string) => `/projects/${owner}/${repo}/pulls`,
   projectImport: (owner: string, repo: string) => `/projects/${owner}/${repo}/import`,
+  projectSubmit: (owner: string, repo: string) => `/projects/${owner}/${repo}/submit`,
   projectImportApi: (owner: string, repo: string) => `/api/projects/${owner}/${repo}/import`,
   projectPull: (owner: string, repo: string, number: number) =>
     `/projects/${owner}/${repo}/pulls/${number}`,

@@ -4,6 +4,7 @@ import {
   generateUnifiedDiff,
   looksLikeUnifiedDiff,
   parseDiffStats,
+  parseMutantDiff,
   splitUnifiedDiff,
 } from "@/domain/mutants/diff";
 
@@ -122,5 +123,76 @@ describe("diff helpers edge cases", () => {
       mutatedCode: "z;\r\n",
     });
     expect(diff).toBe("--- a/lib/a.c\n+++ b/lib/a.c\n@@ -3,2 +3,1 @@\n-x;\n-y;\n+z;\n");
+  });
+});
+
+describe("parseMutantDiff", () => {
+  it("reads a git diff into a location and drops surrounding context", () => {
+    const diff = `diff --git a/src/x.c b/src/x.c
+index 1111111..2222222 100644
+--- a/src/x.c
++++ b/src/x.c
+@@ -10,4 +10,4 @@ int f()
+ context
+-if (a > b)
++if (a >= b)
+ after
+ more
+`;
+    expect(parseMutantDiff(diff)).toEqual({
+      filePath: "src/x.c",
+      startLine: 11,
+      endLine: 11,
+      originalCode: "if (a > b)",
+      mutatedCode: "if (a >= b)",
+    });
+  });
+
+  it("keeps context between two changes in one hunk", () => {
+    const diff = "--- a/f\n+++ b/f\n@@ -1,4 +1,4 @@\n-a\n+A\n b\n-c\n+C\n d\n";
+    expect(parseMutantDiff(diff)).toMatchObject({
+      startLine: 1,
+      endLine: 3,
+      originalCode: "a\nb\nc",
+      mutatedCode: "A\nb\nC",
+    });
+  });
+
+  it("treats a deletion as empty mutated code", () => {
+    const diff = "--- a/f\n+++ b/f\n@@ -4,3 +4,2 @@\n x\n-return;\n y\n";
+    expect(parseMutantDiff(diff)).toMatchObject({
+      startLine: 5,
+      endLine: 5,
+      originalCode: "return;",
+      mutatedCode: "",
+    });
+  });
+
+  it("anchors a pure insertion on the line above it", () => {
+    const diff = "--- a/f\n+++ b/f\n@@ -7,2 +7,3 @@\n x\n+inserted\n y\n";
+    expect(parseMutantDiff(diff)).toMatchObject({
+      startLine: 7,
+      endLine: 7,
+      originalCode: "x",
+      mutatedCode: "x\ninserted",
+    });
+  });
+
+  it("accepts context lines whose leading space was stripped", () => {
+    const diff = "--- a/f\n+++ b/f\n@@ -1,3 +1,3 @@\n\n-a\n+b\n";
+    expect(parseMutantDiff(diff)).toMatchObject({ startLine: 2, originalCode: "a" });
+  });
+
+  it("rejects several hunks, several files and new files", () => {
+    expect(() =>
+      parseMutantDiff("--- a/f\n+++ b/f\n@@ -1 +1 @@\n-a\n+b\n@@ -9 +9 @@\n-c\n+d\n"),
+    ).toThrow(/more than one hunk/);
+    expect(() =>
+      parseMutantDiff("--- a/f\n+++ b/f\n@@ -1 +1 @@\n-a\n+b\n--- a/g\n+++ b/g\n"),
+    ).toThrow(/more than one file/);
+    expect(() => parseMutantDiff("--- /dev/null\n+++ b/f\n@@ -0,0 +1 @@\n+a\n")).toThrow(
+      /new file/,
+    );
+    expect(() => parseMutantDiff("just text")).toThrow(/Not a unified diff/);
   });
 });

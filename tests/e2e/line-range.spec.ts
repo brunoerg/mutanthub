@@ -81,7 +81,7 @@ test.describe("multi-line selection", () => {
     await page.getByTestId("mutants-panel").getByTestId("suggest-mutant").click();
 
     const drawer = page.getByTestId("suggest-mutant-drawer");
-    await expect(drawer.locator("#endLine")).toHaveValue(String(END));
+    await expect(drawer.getByTestId("drawer-line")).toHaveText(`L${START}–L${END}`);
     // The original code is the file's own lines, never typed by the contributor.
     await expect(drawer.getByTestId("mutant-original")).toHaveValue(/value = value \* 10/);
     await expect(drawer.getByTestId("mutant-original")).toHaveValue(/CURLUE_BAD_PORT_NUMBER/);

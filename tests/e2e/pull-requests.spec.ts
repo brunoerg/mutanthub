@@ -101,7 +101,6 @@ test.describe("pull requests", () => {
       (el as HTMLInputElement).value = String(line);
     }, UNCHANGED_LINE);
     await drawer.locator('input[name="endLine"]').evaluate((el, line) => {
-      el.removeAttribute("min");
       (el as HTMLInputElement).value = String(line);
     }, UNCHANGED_LINE);
     await drawer.getByTestId("mutant-submit").click();

@@ -9,7 +9,13 @@ import {
 } from "@/domain/auth/permissions";
 import { computeFingerprint } from "@/domain/mutants/fingerprint";
 import { generateTitle } from "@/domain/mutants/title";
-import { generateUnifiedDiff, looksLikeUnifiedDiff } from "@/domain/mutants/diff";
+import {
+  generateUnifiedDiff,
+  looksLikeUnifiedDiff,
+  parseMutantDiff,
+  type ParsedMutantDiff,
+} from "@/domain/mutants/diff";
+import { locateOriginalCode } from "@/domain/kill-claims/applies";
 import { formatRanges, spanWithinRanges } from "@/domain/pull-requests/diff-ranges";
 import {
   canEditSubmission,
@@ -31,6 +37,7 @@ import {
   withdrawMutantSchema,
   type MutantListFilter,
 } from "@/lib/validation/schemas";
+import { getGitHubClient } from "@/server/github";
 import { isGitHubError } from "@/server/github/types";
 import {
   mutantRepository,
@@ -76,7 +83,82 @@ export interface MutantDetailView {
   };
 }
 
+export interface DiffPreview extends ParsedMutantDiff {
+  commitSha: string;
+  /** Every line of the file at that commit, for the submission drawer. */
+  lines: string[];
+  /** Line where the original code was actually found, when the diff's hunk header was off. */
+  movedFrom: number | null;
+}
+
 export const mutantService = {
+  /**
+   * Reads a pasted `git diff` into a mutant location and checks it against the
+   * repository: the original code must exist in the file at the given ref.
+   * Nothing is written; the result pre-fills the submission drawer.
+   */
+  async previewDiff(
+    principal: Principal | null,
+    params: { projectId: string; ref: string; diff: string },
+  ): Promise<DiffPreview> {
+    if (!principal || !canSubmitMutant(principal)) throw forbidden("Sign in to submit a mutant");
+    let parsed: ParsedMutantDiff;
+    try {
+      parsed = parseMutantDiff(params.diff);
+    } catch (e) {
+      throw validationError((e as Error).message, { diff: (e as Error).message });
+    }
+    const project = await projectRepository.findById(params.projectId);
+    if (!project || !project.isActive) throw notFound("Project");
+    const client = getGitHubClient();
+    const ref = params.ref.trim() || project.defaultBranch;
+    let commitSha: string;
+    let content: string | null;
+    try {
+      commitSha = (await client.getCommit(project.githubOwner, project.githubRepository, ref)).sha;
+    } catch (e) {
+      if (isGitHubError(e) && e.kind === "RATE_LIMITED")
+        throw new AppError("UPSTREAM", "GitHub rate limit reached. Please try again later.");
+      throw validationError("Commit not found", { ref: `${ref} was not found in the repository` });
+    }
+    try {
+      content = (
+        await client.getFile(
+          project.githubOwner,
+          project.githubRepository,
+          commitSha,
+          parsed.filePath,
+        )
+      ).content;
+    } catch (e) {
+      if (isGitHubError(e) && e.kind === "RATE_LIMITED")
+        throw new AppError("UPSTREAM", "GitHub rate limit reached. Please try again later.");
+      content = null;
+    }
+    if (content == null)
+      throw validationError("File not found", {
+        diff: `${parsed.filePath} does not exist at ${commitSha.slice(0, 7)} (or is binary or too large)`,
+      });
+    const located = locateOriginalCode(content, parsed.originalCode, parsed.startLine);
+    if (located.applies === "NOT_FOUND" || located.line == null)
+      throw validationError("Original code not found", {
+        diff: `The removed lines are not in ${parsed.filePath} at ${commitSha.slice(0, 7)}. Pick the commit the diff was made against.`,
+      });
+    const lines = content.replace(/\r\n?/g, "\n").split("\n");
+    const startLine = located.line;
+    const endLine = startLine + (parsed.endLine - parsed.startLine);
+    return {
+      ...parsed,
+      startLine,
+      endLine,
+      // Take the file's own text so the drawer and the server agree byte for byte.
+      originalCode: lines.slice(startLine - 1, endLine).join("\n"),
+      commitSha,
+      lines,
+      movedFrom: located.applies === "MOVED" ? parsed.startLine : null,
+    };
+  },
+
   /**
    * Creates a mutant from a submission form. The diff is generated when the
    * contributor did not paste one. Duplicate detection never blocks: matching
