@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { setModifiedCode } from "./monaco";
 
 /**
  * Notifications: a review decision notifies the submitter; opening the
@@ -43,7 +44,7 @@ test.describe("notifications", () => {
     const drawer = page.getByTestId("suggest-mutant-drawer");
     await drawer.getByTestId("mutant-title").fill(title);
     const original = await drawer.getByTestId("mutant-original").inputValue();
-    await drawer.getByTestId("mutant-mutated").fill(original.replace("1", "2"));
+    await setModifiedCode(drawer, original.replace("1", "2"));
     await drawer.getByTestId("mutant-test-command").fill("make test-ci");
     await drawer.getByTestId("mutant-environment").fill("Debian 12, gcc 14");
     await drawer.getByTestId("mutant-submit").click();

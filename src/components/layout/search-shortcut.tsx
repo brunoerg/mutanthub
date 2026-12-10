@@ -6,7 +6,14 @@ import { usePathname, useRouter } from "next/navigation";
 function isTypingTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
   const tag = target.tagName;
-  return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target.isContentEditable;
+  return (
+    tag === "INPUT" ||
+    tag === "TEXTAREA" ||
+    tag === "SELECT" ||
+    target.isContentEditable ||
+    // Monaco takes input through an EditContext element, which is none of the above.
+    target.closest(".monaco-editor") !== null
+  );
 }
 
 /** Pressing "/" anywhere (outside inputs) jumps to the search page. Renders nothing. */

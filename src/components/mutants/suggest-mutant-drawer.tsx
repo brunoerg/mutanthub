@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState, useEffect, useMemo, useRef, useState } from "react";
+import { useActionState, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { AlertTriangle, CheckCircle2, Loader2, ShieldCheck } from "lucide-react";
@@ -151,8 +151,6 @@ export function SuggestMutantDrawer(props: SuggestMutantDrawerProps) {
   /** Always the file's own lines, never typed by the contributor. */
   const originalCode = rangeText(selectedLine, endLine);
   const [mutatedCode, setMutatedCode] = useState(initialMutatedCode ?? originalCode);
-  /** "Delete these lines": the mutant removes the original block without replacement. */
-  const [deleteLines, setDeleteLines] = useState(initialMutatedCode === "");
   const [observed, setObserved] = useState<"SURVIVED" | "KILLED" | "UNKNOWN">("SURVIVED");
   const [duplicates, setDuplicates] = useState<DuplicatePreviewItem[]>([]);
   const [checkingDuplicates, setCheckingDuplicates] = useState(false);
@@ -163,11 +161,10 @@ export function SuggestMutantDrawer(props: SuggestMutantDrawerProps) {
 
   const submitted: SubmitMutantResult | null =
     state?.ok && state.data.mutantId !== dismissedId ? state.data : null;
+  /** Same comparison as the server's codeMustDiffer check. */
+  const unchanged = originalCode.trim() === mutatedCode.trim();
   const canCheckDuplicates =
-    open &&
-    originalCode.trim().length > 0 &&
-    (deleteLines || mutatedCode.trim().length > 0) &&
-    originalCode.trim() !== mutatedCode.trim();
+    open && originalCode.trim().length > 0 && originalCode.trim() !== mutatedCode.trim();
 
   // Debounced duplicate preview (results are cleared by the code onChange handlers).
   useEffect(() => {
@@ -217,25 +214,10 @@ export function SuggestMutantDrawer(props: SuggestMutantDrawerProps) {
   const resetForAnother = () => {
     if (submitted) setDismissedId(submitted.mutantId);
     setMutatedCode(originalCode);
-    setDeleteLines(false);
     setDuplicates([]);
     setOperator("UNKNOWN");
     setObserved("SURVIVED");
     setFormKey((k) => k + 1);
-  };
-
-  const showPreview = useMemo(
-    () => originalCode.trim().length > 0 && (deleteLines || mutatedCode.trim().length > 0),
-    [originalCode, mutatedCode, deleteLines],
-  );
-
-  const toggleDeleteLines = (checked: boolean) => {
-    setDeleteLines(checked);
-    setDuplicates([]);
-    if (checked) {
-      setMutatedCode("");
-      setOperator("STATEMENT_DELETION");
-    }
   };
 
   return (
@@ -396,76 +378,52 @@ export function SuggestMutantDrawer(props: SuggestMutantDrawerProps) {
                   </Select>
                 </Field>
 
-                <div className="grid gap-4 md:grid-cols-2">
-                  <Field
-                    label="Original code"
-                    htmlFor="originalCode"
-                    required
-                    error={errors.originalCode ?? errors.endLine}
-                    hint={`Exactly ${lineRangeLabel(selectedLine, endLine, "L")} of the file`}
-                  >
-                    <Textarea
-                      id="originalCode"
-                      name="originalCode"
-                      value={originalCode}
-                      readOnly
-                      spellCheck={false}
-                      className="min-h-28 font-mono text-xs read-only:opacity-60"
-                      data-testid="mutant-original"
-                      required
+                <div className="space-y-1.5">
+                  <Label className="text-xs">
+                    Code<span className="text-destructive"> *</span>
+                  </Label>
+                  <input
+                    type="hidden"
+                    name="originalCode"
+                    value={originalCode}
+                    data-testid="mutant-original"
+                  />
+                  <input
+                    type="hidden"
+                    name="mutatedCode"
+                    value={mutatedCode}
+                    data-testid="mutant-mutated"
+                  />
+                  <MonacoDiff
+                    original={originalCode}
+                    modified={mutatedCode}
+                    onModifiedChange={(value) => {
+                      setMutatedCode(value);
+                      setDuplicates([]);
+                      if (value.trim() === "" && operator === "UNKNOWN")
+                        setOperator("STATEMENT_DELETION");
+                    }}
+                    language={language}
+                    height={240}
+                    resizable
+                    className="border-border overflow-hidden rounded-md border"
+                  />
+                  {errors.originalCode || errors.endLine || errors.mutatedCode ? (
+                    <FieldError
+                      message={errors.originalCode ?? errors.endLine ?? errors.mutatedCode}
                     />
-                  </Field>
-                  <Field
-                    label="Mutated code"
-                    htmlFor="mutatedCode"
-                    required={!deleteLines}
-                    error={errors.mutatedCode}
-                    hint={
-                      deleteLines
-                        ? "The original lines are removed without replacement"
-                        : "The same lines after your change"
-                    }
-                  >
-                    <Textarea
-                      id="mutatedCode"
-                      name="mutatedCode"
-                      value={mutatedCode}
-                      onChange={(e) => {
-                        setMutatedCode(e.target.value);
-                        setDuplicates([]);
-                      }}
-                      spellCheck={false}
-                      readOnly={deleteLines}
-                      placeholder={deleteLines ? "(lines deleted)" : undefined}
-                      className="min-h-28 font-mono text-xs read-only:opacity-60"
-                      data-testid="mutant-mutated"
-                      required={!deleteLines}
-                    />
-                    <label className="mt-1.5 flex items-center gap-2 text-xs">
-                      <input
-                        type="checkbox"
-                        checked={deleteLines}
-                        onChange={(e) => toggleDeleteLines(e.target.checked)}
-                        className="accent-primary size-3.5"
-                        data-testid="mutant-delete-lines"
-                      />
-                      Delete these lines (no replacement)
-                    </label>
-                  </Field>
+                  ) : unchanged ? (
+                    <p className="text-[11px] text-amber-600" data-testid="mutant-unchanged">
+                      The mutated code is identical to the original: change the right side
+                    </p>
+                  ) : (
+                    <p className="text-muted-foreground text-[11px]">
+                      {mutatedCode.trim() === ""
+                        ? `${lineRangeLabel(selectedLine, endLine, "L")} are removed without replacement`
+                        : `Edit the right side, or empty it to delete the lines: it starts as ${lineRangeLabel(selectedLine, endLine, "L")} of the file`}
+                    </p>
+                  )}
                 </div>
-
-                {showPreview ? (
-                  <div className="space-y-1.5">
-                    <Label className="text-xs">Diff preview</Label>
-                    <MonacoDiff
-                      original={originalCode}
-                      modified={mutatedCode}
-                      language={language}
-                      height={200}
-                      className="border-border overflow-hidden rounded-md border"
-                    />
-                  </div>
-                ) : null}
 
                 <Field
                   label="Description"
@@ -656,7 +614,12 @@ export function SuggestMutantDrawer(props: SuggestMutantDrawerProps) {
                 <Button type="button" variant="ghost" size="sm" onClick={() => onOpenChange(false)}>
                   Cancel
                 </Button>
-                <Button type="submit" size="sm" disabled={isPending} data-testid="mutant-submit">
+                <Button
+                  type="submit"
+                  size="sm"
+                  disabled={isPending || unchanged}
+                  data-testid="mutant-submit"
+                >
                   {isPending ? <Loader2 className="size-3.5 animate-spin" aria-hidden /> : null}
                   Submit mutant
                 </Button>

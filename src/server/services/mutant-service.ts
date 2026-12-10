@@ -416,14 +416,19 @@ export const mutantService = {
       subject: principal.id,
     });
 
+    const codeChanged =
+      input.originalCode !== mutant.originalCode || input.mutatedCode !== mutant.mutatedCode;
+    // The edit page sends no diff: keep the stored one (it may carry context) unless the code changed.
     const gitDiff = looksLikeUnifiedDiff(input.gitDiff)
       ? input.gitDiff
-      : generateUnifiedDiff({
-          filePath: mutant.filePath,
-          startLine: mutant.startLine,
-          originalCode: input.originalCode,
-          mutatedCode: input.mutatedCode,
-        });
+      : !codeChanged
+        ? mutant.gitDiff
+        : generateUnifiedDiff({
+            filePath: mutant.filePath,
+            startLine: mutant.startLine,
+            originalCode: input.originalCode,
+            mutatedCode: input.mutatedCode,
+          });
     const fingerprint = computeFingerprint({
       projectId: mutant.projectId,
       revisionId: mutant.revisionId,
