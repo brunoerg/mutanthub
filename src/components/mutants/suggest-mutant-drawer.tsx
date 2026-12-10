@@ -1,9 +1,9 @@
 "use client";
 
-import { useActionState, useEffect, useMemo, useRef, useState } from "react";
+import { useActionState, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { AlertTriangle, CheckCircle2, Loader2, ShieldCheck, Wand2 } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Loader2, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -26,7 +26,6 @@ import {
 import { Textarea } from "@/components/ui/textarea";
 import { MonacoDiff } from "@/components/code/monaco-diff";
 import { MUTATION_OPERATORS } from "@/domain/mutants/operators";
-import { generateUnifiedDiff } from "@/domain/mutants/diff";
 import type { MutationOperator } from "@/generated/prisma/enums";
 import { routes } from "@/lib/routes";
 import { lineRangeLabel, shortSha } from "@/lib/format";
@@ -57,6 +56,8 @@ export interface SuggestMutantDrawerProps {
   pullRequestNumber?: number | null;
   /** Pull request mode: last line of the changed block containing the selected line. */
   lineLimit?: number | null;
+  /** Pre-fills the mutated code (e.g. from a pasted git diff); empty means the lines are deleted. */
+  initialMutatedCode?: string;
 }
 
 const OBSERVED_OPTIONS: Array<{
@@ -126,6 +127,7 @@ export function SuggestMutantDrawer(props: SuggestMutantDrawerProps) {
     onSubmitted,
     pullRequestNumber = null,
     lineLimit = null,
+    initialMutatedCode,
   } = props;
   const router = useRouter();
   const [state, formAction, isPending] = useActionState<
@@ -141,19 +143,14 @@ export function SuggestMutantDrawer(props: SuggestMutantDrawerProps) {
     lines.slice(from - 1, Math.max(from, to)).join("\n");
 
   const maxEndLine = Math.min(lines.length || selectedLine, lineLimit ?? Number.MAX_SAFE_INTEGER);
-  // The parent keys this component by commit + file + selection, so initial state can come straight from props.
-  const initialEndLine = Math.min(
-    Math.max(selectedEndLine ?? selectedLine, selectedLine),
-    maxEndLine,
+  // The range comes from the selection (or the pasted diff); the parent remounts this on a new one.
+  const endLine = Math.min(Math.max(selectedEndLine ?? selectedLine, selectedLine), maxEndLine);
+  const [operator, setOperator] = useState<MutationOperator>(
+    initialMutatedCode === "" ? "STATEMENT_DELETION" : "UNKNOWN",
   );
-  const [endLine, setEndLine] = useState(initialEndLine);
-  const [operator, setOperator] = useState<MutationOperator>("UNKNOWN");
-  /** Always the file's own lines: the range is what the contributor edits, not the text. */
+  /** Always the file's own lines, never typed by the contributor. */
   const originalCode = rangeText(selectedLine, endLine);
-  const [mutatedCode, setMutatedCode] = useState(originalCode);
-  /** "Delete these lines": the mutant removes the original block without replacement. */
-  const [deleteLines, setDeleteLines] = useState(false);
-  const [gitDiff, setGitDiff] = useState("");
+  const [mutatedCode, setMutatedCode] = useState(initialMutatedCode ?? originalCode);
   const [observed, setObserved] = useState<"SURVIVED" | "KILLED" | "UNKNOWN">("SURVIVED");
   const [duplicates, setDuplicates] = useState<DuplicatePreviewItem[]>([]);
   const [checkingDuplicates, setCheckingDuplicates] = useState(false);
@@ -164,19 +161,10 @@ export function SuggestMutantDrawer(props: SuggestMutantDrawerProps) {
 
   const submitted: SubmitMutantResult | null =
     state?.ok && state.data.mutantId !== dismissedId ? state.data : null;
+  /** Same comparison as the server's codeMustDiffer check. */
+  const unchanged = originalCode.trim() === mutatedCode.trim();
   const canCheckDuplicates =
-    open &&
-    originalCode.trim().length > 0 &&
-    (deleteLines || mutatedCode.trim().length > 0) &&
-    originalCode.trim() !== mutatedCode.trim();
-
-  const handleEndLineChange = (value: number) => {
-    const next = Math.min(Math.max(value, selectedLine), maxEndLine);
-    setEndLine(next);
-    // An untouched copy of the original follows the range; an edited one is kept.
-    if (mutatedCode === originalCode) setMutatedCode(rangeText(selectedLine, next));
-    setDuplicates([]);
-  };
+    open && originalCode.trim().length > 0 && originalCode.trim() !== mutatedCode.trim();
 
   // Debounced duplicate preview (results are cleared by the code onChange handlers).
   useEffect(() => {
@@ -223,35 +211,13 @@ export function SuggestMutantDrawer(props: SuggestMutantDrawerProps) {
     }
   }, [state, onSubmitted, router]);
 
-  const generateDiff = () => {
-    setGitDiff(
-      generateUnifiedDiff({ filePath, startLine: selectedLine, originalCode, mutatedCode }),
-    );
-  };
-
   const resetForAnother = () => {
     if (submitted) setDismissedId(submitted.mutantId);
     setMutatedCode(originalCode);
-    setDeleteLines(false);
-    setGitDiff("");
     setDuplicates([]);
     setOperator("UNKNOWN");
     setObserved("SURVIVED");
     setFormKey((k) => k + 1);
-  };
-
-  const showPreview = useMemo(
-    () => originalCode.trim().length > 0 && (deleteLines || mutatedCode.trim().length > 0),
-    [originalCode, mutatedCode, deleteLines],
-  );
-
-  const toggleDeleteLines = (checked: boolean) => {
-    setDeleteLines(checked);
-    setDuplicates([]);
-    if (checked) {
-      setMutatedCode("");
-      setOperator("STATEMENT_DELETION");
-    }
   };
 
   return (
@@ -350,6 +316,7 @@ export function SuggestMutantDrawer(props: SuggestMutantDrawerProps) {
               ) : null}
               <input type="hidden" name="filePath" value={filePath} />
               <input type="hidden" name="startLine" value={selectedLine} />
+              <input type="hidden" name="endLine" value={endLine} />
               <input type="hidden" name="mutationOperator" value={operator} />
               <input type="hidden" name="observedResult" value={observed} />
 
@@ -366,42 +333,19 @@ export function SuggestMutantDrawer(props: SuggestMutantDrawerProps) {
                 <h3 className="text-muted-foreground text-xs font-semibold tracking-wide uppercase">
                   Mutation
                 </h3>
-                <div className="grid gap-4 sm:grid-cols-[1fr_auto]">
-                  <Field
-                    label="Title"
-                    htmlFor="title"
-                    error={errors.title}
-                    hint="Optional: generated from the operator and location when left empty"
-                  >
-                    <Input
-                      id="title"
-                      name="title"
-                      placeholder="e.g. Relax bounds check in CheckMinimalPush"
-                      data-testid="mutant-title"
-                    />
-                  </Field>
-                  <Field
-                    label="End line"
-                    htmlFor="endLine"
-                    error={errors.endLine}
-                    hint={
-                      lineLimit
-                        ? `Pull request mode: only the changed block, up to L${lineLimit}`
-                        : "Extend for multi-line mutations"
-                    }
-                  >
-                    <Input
-                      id="endLine"
-                      name="endLine"
-                      type="number"
-                      min={selectedLine}
-                      max={maxEndLine || undefined}
-                      value={endLine}
-                      onChange={(e) => handleEndLineChange(Number(e.target.value) || selectedLine)}
-                      className="w-24 font-mono"
-                    />
-                  </Field>
-                </div>
+                <Field
+                  label="Title"
+                  htmlFor="title"
+                  error={errors.title}
+                  hint="Optional: generated from the operator and location when left empty"
+                >
+                  <Input
+                    id="title"
+                    name="title"
+                    placeholder="e.g. Relax bounds check in CheckMinimalPush"
+                    data-testid="mutant-title"
+                  />
+                </Field>
 
                 <Field
                   label="Mutation operator"
@@ -434,105 +378,52 @@ export function SuggestMutantDrawer(props: SuggestMutantDrawerProps) {
                   </Select>
                 </Field>
 
-                <div className="grid gap-4 md:grid-cols-2">
-                  <Field
-                    label="Original code"
-                    htmlFor="originalCode"
-                    required
-                    error={errors.originalCode}
-                    hint={`Exactly ${lineRangeLabel(selectedLine, endLine, "L")} of the file; change the end line to cover more`}
-                  >
-                    <Textarea
-                      id="originalCode"
-                      name="originalCode"
-                      value={originalCode}
-                      readOnly
-                      spellCheck={false}
-                      className="min-h-28 font-mono text-xs read-only:opacity-60"
-                      data-testid="mutant-original"
-                      required
+                <div className="space-y-1.5">
+                  <Label className="text-xs">
+                    Code<span className="text-destructive"> *</span>
+                  </Label>
+                  <input
+                    type="hidden"
+                    name="originalCode"
+                    value={originalCode}
+                    data-testid="mutant-original"
+                  />
+                  <input
+                    type="hidden"
+                    name="mutatedCode"
+                    value={mutatedCode}
+                    data-testid="mutant-mutated"
+                  />
+                  <MonacoDiff
+                    original={originalCode}
+                    modified={mutatedCode}
+                    onModifiedChange={(value) => {
+                      setMutatedCode(value);
+                      setDuplicates([]);
+                      if (value.trim() === "" && operator === "UNKNOWN")
+                        setOperator("STATEMENT_DELETION");
+                    }}
+                    language={language}
+                    height={240}
+                    resizable
+                    className="border-border overflow-hidden rounded-md border"
+                  />
+                  {errors.originalCode || errors.endLine || errors.mutatedCode ? (
+                    <FieldError
+                      message={errors.originalCode ?? errors.endLine ?? errors.mutatedCode}
                     />
-                  </Field>
-                  <Field
-                    label="Mutated code"
-                    htmlFor="mutatedCode"
-                    required={!deleteLines}
-                    error={errors.mutatedCode}
-                    hint={
-                      deleteLines
-                        ? "The original lines are removed without replacement"
-                        : "The same lines after your change"
-                    }
-                  >
-                    <Textarea
-                      id="mutatedCode"
-                      name="mutatedCode"
-                      value={mutatedCode}
-                      onChange={(e) => {
-                        setMutatedCode(e.target.value);
-                        setDuplicates([]);
-                      }}
-                      spellCheck={false}
-                      readOnly={deleteLines}
-                      placeholder={deleteLines ? "(lines deleted)" : undefined}
-                      className="min-h-28 font-mono text-xs read-only:opacity-60"
-                      data-testid="mutant-mutated"
-                      required={!deleteLines}
-                    />
-                    <label className="mt-1.5 flex items-center gap-2 text-xs">
-                      <input
-                        type="checkbox"
-                        checked={deleteLines}
-                        onChange={(e) => toggleDeleteLines(e.target.checked)}
-                        className="accent-primary size-3.5"
-                        data-testid="mutant-delete-lines"
-                      />
-                      Delete these lines (no replacement)
-                    </label>
-                  </Field>
+                  ) : unchanged ? (
+                    <p className="text-[11px] text-amber-600" data-testid="mutant-unchanged">
+                      The mutated code is identical to the original: change the right side
+                    </p>
+                  ) : (
+                    <p className="text-muted-foreground text-[11px]">
+                      {mutatedCode.trim() === ""
+                        ? `${lineRangeLabel(selectedLine, endLine, "L")} are removed without replacement`
+                        : `Edit the right side, or empty it to delete the lines: it starts as ${lineRangeLabel(selectedLine, endLine, "L")} of the file`}
+                    </p>
+                  )}
                 </div>
-
-                {showPreview ? (
-                  <div className="space-y-1.5">
-                    <Label className="text-xs">Diff preview</Label>
-                    <MonacoDiff
-                      original={originalCode}
-                      modified={mutatedCode}
-                      language={language}
-                      height={200}
-                      className="border-border overflow-hidden rounded-md border"
-                    />
-                  </div>
-                ) : null}
-
-                <Field
-                  label="Git diff"
-                  htmlFor="gitDiff"
-                  error={errors.gitDiff}
-                  hint="Paste the output of git diff, or generate a minimal patch from the code above. Left empty, a patch is generated on submit."
-                >
-                  <div className="space-y-1.5">
-                    <Textarea
-                      id="gitDiff"
-                      name="gitDiff"
-                      value={gitDiff}
-                      onChange={(e) => setGitDiff(e.target.value)}
-                      spellCheck={false}
-                      placeholder={"--- a/path\n+++ b/path\n@@ -1,1 +1,1 @@\n-old\n+new"}
-                      className="min-h-32 font-mono text-xs"
-                      data-testid="mutant-diff"
-                    />
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="xs"
-                      onClick={generateDiff}
-                      disabled={!showPreview}
-                    >
-                      <Wand2 className="size-3" aria-hidden /> Generate from code
-                    </Button>
-                  </div>
-                </Field>
 
                 <Field
                   label="Description"
@@ -723,7 +614,12 @@ export function SuggestMutantDrawer(props: SuggestMutantDrawerProps) {
                 <Button type="button" variant="ghost" size="sm" onClick={() => onOpenChange(false)}>
                   Cancel
                 </Button>
-                <Button type="submit" size="sm" disabled={isPending} data-testid="mutant-submit">
+                <Button
+                  type="submit"
+                  size="sm"
+                  disabled={isPending || unchanged}
+                  data-testid="mutant-submit"
+                >
                   {isPending ? <Loader2 className="size-3.5 animate-spin" aria-hidden /> : null}
                   Submit mutant
                 </Button>

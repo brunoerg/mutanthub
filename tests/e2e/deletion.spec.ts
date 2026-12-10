@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { setModifiedCode } from "./monaco";
 
 /**
  * Statement deletion: the drawer's "Delete these lines" toggle submits a
@@ -24,10 +25,9 @@ test("a line can be deleted without replacement", async ({ page }) => {
   await page.getByTestId("mutants-panel").getByTestId("suggest-mutant").click();
   const drawer = page.getByTestId("suggest-mutant-drawer");
   await drawer.getByTestId("mutant-title").fill(`Deletion e2e ${Date.now()}`);
-  await drawer.getByTestId("mutant-mutated").fill("temporary");
-  await drawer.getByTestId("mutant-delete-lines").check();
+  // Emptying the right side deletes the lines and picks the deletion operator.
+  await setModifiedCode(drawer, "");
   await expect(drawer.getByTestId("mutant-mutated")).toHaveValue("");
-  await expect(drawer.getByTestId("mutant-mutated")).toHaveAttribute("readonly", "");
   await drawer.getByTestId("mutant-test-command").fill("make test-ci");
   await drawer.getByTestId("mutant-submit").click();
   const href = await drawer.getByTestId("mutant-success-link").getAttribute("href");

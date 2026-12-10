@@ -9,6 +9,7 @@ import {
   FlaskConical,
   GitCommitHorizontal,
   GitPullRequest,
+  Plus,
   Settings,
 } from "lucide-react";
 import { PageContainer, PageHeader } from "@/components/shared/page-header";
@@ -155,6 +156,13 @@ export default async function ProjectOverviewPage({ params }: { params: Params }
                   </Link>
                 </Button>
               ) : null}
+              {project.isActive ? (
+                <Button asChild size="sm" variant="outline" data-testid="submit-mutant-link">
+                  <Link href={routes.projectSubmit(project.githubOwner, project.githubRepository)}>
+                    <Plus className="size-3.5" aria-hidden /> Submit a mutant
+                  </Link>
+                </Button>
+              ) : null}
               <Button asChild size="sm" data-testid="browse-code">
                 <Link href={routes.projectCode(project.githubOwner, project.githubRepository)}>
                   <Code2 className="size-3.5" aria-hidden /> Browse code
@@ -231,7 +239,7 @@ export default async function ProjectOverviewPage({ params }: { params: Params }
                 mutants={overview.recentMutants}
                 showProject={false}
                 emptyTitle="No mutants yet"
-                emptyDescription="Browse the code, select a line and suggest the first mutant."
+                emptyDescription="Browse the code and select a line, or paste a git diff with Submit a mutant."
               />
             </Section>
 

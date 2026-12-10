@@ -190,6 +190,7 @@ export function CodeWorkspace({
         setMutantsPanelOpen(false);
         setDrawerOpen(true);
       }}
+      submitDiffHref={routes.projectSubmit(project.owner, project.repo)}
       signedIn={signedIn}
       signInHref={routes.signIn(currentUrl)}
       pullRequest={

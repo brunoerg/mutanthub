@@ -89,7 +89,7 @@ export default async function DashboardPage() {
               <MutantTable
                 mutants={data.submissions}
                 emptyTitle="You have not submitted any mutants yet"
-                emptyDescription="Open a project, browse to a file, select a line and click Suggest mutant."
+                emptyDescription="Open a project and click Submit a mutant to paste a git diff, or select a line in its code."
               />
             </Section>
 
