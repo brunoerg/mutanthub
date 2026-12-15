@@ -70,6 +70,54 @@ describe("generateUnifiedDiff", () => {
   });
 });
 
+describe("generateUnifiedDiff with unchanged lines", () => {
+  const bodyOf = (originalCode: string, mutatedCode: string) =>
+    generateUnifiedDiff({ filePath: "a.c", startLine: 10, originalCode, mutatedCode })
+      .split("\n")
+      .slice(2, -1);
+
+  it("keeps them as context when lines around them are deleted", () => {
+    expect(bodyOf("a\nb\nc\nd\ne", "b\nc")).toEqual([
+      "@@ -10,5 +10,2 @@",
+      "-a",
+      " b",
+      " c",
+      "-d",
+      "-e",
+    ]);
+  });
+
+  it("keeps common leading and trailing lines", () => {
+    expect(bodyOf("a\nb\nc", "a\nX\nc")).toEqual(["@@ -10,3 +10,3 @@", " a", "-b", "+X", " c"]);
+    expect(bodyOf("a\nb", "a\nX\nb")).toEqual(["@@ -10,2 +10,3 @@", " a", "+X", " b"]);
+  });
+
+  it("lists deletions before additions in each change", () => {
+    expect(bodyOf("a\nb\nk\nc", "X\nY\nk\nZ")).toEqual([
+      "@@ -10,4 +10,4 @@",
+      "-a",
+      "-b",
+      "+X",
+      "+Y",
+      " k",
+      "-c",
+      "+Z",
+    ]);
+  });
+
+  it("replaces the block whole when it is too large to diff", () => {
+    const block = (p: string) => Array.from({ length: 1001 }, (_, i) => `${p}${i}`);
+    const body = bodyOf(
+      ["a", ...block("o"), "k", "b"].join("\n"),
+      ["a", "k", ...block("m"), "b"].join("\n"),
+    );
+    expect(body[1]).toBe(" a");
+    expect(body).toContain("-k");
+    expect(body).toContain("+k");
+    expect(body.at(-1)).toBe(" b");
+  });
+});
+
 describe("splitUnifiedDiff", () => {
   it("keeps context lines on both sides", () => {
     expect(splitUnifiedDiff(sample)).toEqual({
