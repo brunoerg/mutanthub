@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { setModifiedCode } from "./monaco";
 
 /**
  * Drift check: a maintainer checks every open mutant against the default
@@ -38,7 +39,7 @@ test.describe("drift check", () => {
     await page.getByTestId("mutants-panel").getByTestId("suggest-mutant").click();
     await expect(drawer.getByTestId("mutant-original")).toHaveValue(/MAX_PORT_DIGITS/);
     await drawer.getByTestId("mutant-title").fill(`Drift e2e ${Date.now()}`);
-    await drawer.getByTestId("mutant-mutated").fill("    if(digits > MAX_PORT_DIGITS)");
+    await setModifiedCode(drawer, "    if(digits > MAX_PORT_DIGITS)");
     await drawer.getByTestId("mutant-test-command").fill("make test-ci");
     await drawer.getByTestId("mutant-submit").click();
     const href = await drawer.getByTestId("mutant-success-link").getAttribute("href");

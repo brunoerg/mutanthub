@@ -4,10 +4,9 @@ import { useActionState, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { Loader2, ShieldCheck, Wand2 } from "lucide-react";
+import { Loader2, ShieldCheck } from "lucide-react";
 import type { MutationOperator, ObservedResult } from "@/generated/prisma/enums";
 import { MUTATION_OPERATORS } from "@/domain/mutants/operators";
-import { generateUnifiedDiff } from "@/domain/mutants/diff";
 import { editMutantAction, type EditMutantResult } from "@/server/actions/mutant-actions";
 import type { ActionResult } from "@/server/actions/result";
 import { Button } from "@/components/ui/button";
@@ -27,7 +26,6 @@ export interface EditMutantFormValues {
   mutationOperator: MutationOperator;
   originalCode: string;
   mutatedCode: string;
-  gitDiff: string;
   description: string;
   buildCommand: string;
   testCommand: string;
@@ -78,7 +76,6 @@ export function EditMutantForm({ initial }: { initial: EditMutantFormValues }) {
   const router = useRouter();
   const [originalCode, setOriginalCode] = useState(initial.originalCode);
   const [mutatedCode, setMutatedCode] = useState(initial.mutatedCode);
-  const [gitDiff, setGitDiff] = useState(initial.gitDiff);
   const [observed, setObserved] = useState<ObservedResult>(initial.observedResult);
 
   const [state, formAction, pending] = useActionState(
@@ -99,6 +96,8 @@ export function EditMutantForm({ initial }: { initial: EditMutantFormValues }) {
     },
     null,
   );
+  /** Same comparison as the server's codeMustDiffer check. */
+  const unchanged = originalCode.trim() === mutatedCode.trim();
   const errors = state && !state.ok ? (state.fieldErrors ?? {}) : {};
   const formError = state && !state.ok && !state.fieldErrors ? state.error : undefined;
 
@@ -132,79 +131,38 @@ export function EditMutantForm({ initial }: { initial: EditMutantFormValues }) {
             ))}
           </select>
         </Field>
-        <div className="grid gap-3 md:grid-cols-2">
-          <Field label="Original code" htmlFor="edit-original" error={errors.originalCode}>
-            <Textarea
-              id="edit-original"
-              name="originalCode"
-              rows={5}
-              value={originalCode}
-              onChange={(e) => setOriginalCode(e.target.value)}
-              className="font-mono text-xs"
-              data-testid="edit-original"
-            />
-          </Field>
-          <Field
-            label="Mutated code"
-            htmlFor="edit-mutated"
-            error={errors.mutatedCode}
-            hint="Leave empty to delete the original lines"
-          >
-            <Textarea
-              id="edit-mutated"
-              name="mutatedCode"
-              rows={5}
-              value={mutatedCode}
-              onChange={(e) => setMutatedCode(e.target.value)}
-              className="font-mono text-xs"
-              data-testid="edit-mutated"
-            />
-          </Field>
-        </div>
-        {originalCode.trim() ? (
+        <div className="space-y-1">
+          <Label className="text-xs">Code</Label>
+          <input
+            type="hidden"
+            name="originalCode"
+            value={originalCode}
+            data-testid="edit-original"
+          />
+          <input type="hidden" name="mutatedCode" value={mutatedCode} data-testid="edit-mutated" />
           <MonacoDiff
             original={originalCode}
             modified={mutatedCode}
+            onOriginalChange={setOriginalCode}
+            onModifiedChange={setMutatedCode}
             language={initial.language}
-            height={180}
+            height={240}
+            resizable
             className="border-border overflow-hidden rounded-md border"
           />
-        ) : null}
-        <Field
-          label="Git diff"
-          htmlFor="edit-diff"
-          error={errors.gitDiff}
-          hint="Leave empty to generate a minimal patch from the code above."
-        >
-          <div className="space-y-1.5">
-            <Textarea
-              id="edit-diff"
-              name="gitDiff"
-              rows={8}
-              value={gitDiff}
-              onChange={(e) => setGitDiff(e.target.value)}
-              className="font-mono text-xs"
-              data-testid="edit-diff"
-            />
-            <Button
-              type="button"
-              variant="outline"
-              size="xs"
-              onClick={() =>
-                setGitDiff(
-                  generateUnifiedDiff({
-                    filePath: initial.filePath,
-                    startLine: initial.startLine,
-                    originalCode,
-                    mutatedCode,
-                  }),
-                )
-              }
-            >
-              <Wand2 className="size-3" aria-hidden /> Generate from code
-            </Button>
-          </div>
-        </Field>
+          {errors.originalCode || errors.mutatedCode ? (
+            <p className="text-destructive text-xs">{errors.originalCode ?? errors.mutatedCode}</p>
+          ) : unchanged ? (
+            <p className="text-[11px] text-amber-600" data-testid="edit-unchanged">
+              The mutated code is identical to the original: change one side
+            </p>
+          ) : (
+            <p className="text-muted-foreground text-[11px]">
+              Original on the left, mutated on the right; both are editable. Empty the right side to
+              delete the original lines.
+            </p>
+          )}
+        </div>
         <Field
           label="Description (optional, Markdown)"
           htmlFor="edit-description"
@@ -367,7 +325,7 @@ export function EditMutantForm({ initial }: { initial: EditMutantFormValues }) {
         <Button asChild variant="ghost" size="sm">
           <Link href={routes.mutant(initial.mutantId)}>Cancel</Link>
         </Button>
-        <Button type="submit" size="sm" disabled={pending} data-testid="edit-submit">
+        <Button type="submit" size="sm" disabled={pending || unchanged} data-testid="edit-submit">
           {pending ? <Loader2 className="size-3.5 animate-spin" aria-hidden /> : null}
           Save changes
         </Button>

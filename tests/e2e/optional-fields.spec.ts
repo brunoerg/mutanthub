@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { setModifiedCode } from "./monaco";
 
 /**
  * Title and environment are optional: an empty title is generated from the
@@ -32,7 +33,7 @@ test.describe("optional title and environment", () => {
     await page.getByTestId("mutants-panel").getByTestId("suggest-mutant").click();
     const drawer = page.getByTestId("suggest-mutant-drawer");
     const original = await drawer.getByTestId("mutant-original").inputValue();
-    await drawer.getByTestId("mutant-mutated").fill(`${original} /* optional-fields e2e */`);
+    await setModifiedCode(drawer, `${original} /* optional-fields e2e */`);
     await drawer.getByTestId("mutant-test-command").fill("make test-ci");
     await drawer.getByTestId("mutant-submit").click();
     const href = await drawer.getByTestId("mutant-success-link").getAttribute("href");

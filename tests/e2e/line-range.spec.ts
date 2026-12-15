@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { setModifiedCode } from "./monaco";
 
 /**
  * Multi-line selection: dragging over the viewer selects a block (#L116-L118),
@@ -81,17 +82,16 @@ test.describe("multi-line selection", () => {
     await page.getByTestId("mutants-panel").getByTestId("suggest-mutant").click();
 
     const drawer = page.getByTestId("suggest-mutant-drawer");
-    await expect(drawer.locator("#endLine")).toHaveValue(String(END));
+    await expect(drawer.getByTestId("drawer-line")).toHaveText(`L${START}–L${END}`);
     // The original code is the file's own lines, never typed by the contributor.
     await expect(drawer.getByTestId("mutant-original")).toHaveValue(/value = value \* 10/);
     await expect(drawer.getByTestId("mutant-original")).toHaveValue(/CURLUE_BAD_PORT_NUMBER/);
 
     await drawer.getByTestId("mutant-title").fill(title);
-    await drawer
-      .getByTestId("mutant-mutated")
-      .fill(
-        "    value = value * 100 + (unsigned long)(*p - '0');\n    if(value > MAX_PORT)\n      return CURLUE_BAD_PORT_NUMBER;",
-      );
+    await setModifiedCode(
+      drawer,
+      "    value = value * 100 + (unsigned long)(*p - '0');\n    if(value > MAX_PORT)\n      return CURLUE_BAD_PORT_NUMBER;",
+    );
     await drawer.getByTestId("mutant-test-command").fill("make test-ci");
     await drawer.getByTestId("mutant-submit").click();
     const href = await drawer.getByTestId("mutant-success-link").getAttribute("href");

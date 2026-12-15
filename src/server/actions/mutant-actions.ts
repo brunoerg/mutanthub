@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { getCurrentUser } from "@/server/auth/session";
-import { mutantService } from "@/server/services/mutant-service";
+import { mutantService, type DiffPreview } from "@/server/services/mutant-service";
 import { interactionService } from "@/server/services/interaction-service";
 import { reviewService } from "@/server/services/review-service";
 import { routes } from "@/lib/routes";
@@ -28,6 +28,24 @@ export async function submitMutantAction(
       mutantId: mutant.id,
       duplicateIds: [...duplicates.exact, ...duplicates.similar].map((d) => d.id),
     };
+  });
+}
+
+export async function previewDiffAction(input: {
+  projectId: string;
+  ref: string;
+  diff: string;
+}): Promise<ActionResult<DiffPreview>> {
+  return runAction(async () => {
+    const user = await getCurrentUser();
+    if (user)
+      await enforceRateLimit({
+        action: "preview-diff",
+        subject: user.id,
+        limit: 60,
+        windowMs: 60_000,
+      });
+    return mutantService.previewDiff(user, input);
   });
 }
 

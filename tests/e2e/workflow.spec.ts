@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { setModifiedCode } from "./monaco";
 
 /**
  * Critical-path workflow against the seeded database with mocked login and
@@ -68,7 +69,12 @@ test.describe("mutant workflow", () => {
     await drawer.getByTestId("mutant-title").fill(title);
     const original = await drawer.getByTestId("mutant-original").inputValue();
     expect(original.length).toBeGreaterThan(0);
-    await drawer.getByTestId("mutant-mutated").fill(original.replace(">", ">="));
+    // The editor starts as the original code, so there is nothing to submit yet.
+    await expect(drawer.getByTestId("mutant-unchanged")).toBeVisible();
+    await expect(drawer.getByTestId("mutant-submit")).toBeDisabled();
+    await setModifiedCode(drawer, original.replace(">", ">="));
+    await expect(drawer.getByTestId("mutant-unchanged")).toBeHidden();
+    await expect(drawer.getByTestId("mutant-submit")).toBeEnabled();
     await drawer
       .getByTestId("mutant-test-command")
       .fill("ctest --test-dir build --output-on-failure");

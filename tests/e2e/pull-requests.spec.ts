@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { setModifiedCode } from "./monaco";
 
 /**
  * Pull request scope: track a PR (fixture-backed GitHub), open a changed file
@@ -75,7 +76,7 @@ test.describe("pull requests", () => {
     await expect(drawer.locator('input[name="pullRequestNumber"]')).toHaveValue(String(PR));
     await drawer.getByTestId("mutant-title").fill(title);
     const original = await drawer.getByTestId("mutant-original").inputValue();
-    await drawer.getByTestId("mutant-mutated").fill(original.replace(">", ">="));
+    await setModifiedCode(drawer, original.replace(">", ">="));
     await drawer.getByTestId("mutant-test-command").fill("make test-ci");
     await drawer.getByTestId("mutant-environment").fill("Debian 12, gcc 14 (pr mode)");
     await drawer.getByTestId("mutant-submit").click();
@@ -94,14 +95,13 @@ test.describe("pull requests", () => {
     const drawer = page.getByTestId("suggest-mutant-drawer");
     await expect(drawer.locator('input[name="pullRequestNumber"]')).toHaveValue(String(PR));
     const original = await drawer.getByTestId("mutant-original").inputValue();
-    await drawer.getByTestId("mutant-mutated").fill(`${original} /* outside */`);
+    await setModifiedCode(drawer, `${original} /* outside */`);
     await drawer.getByTestId("mutant-test-command").fill("make test-ci");
     // Tamper with the form the way a crafted request would: move the mutant to an unchanged line.
     await drawer.locator('input[name="startLine"]').evaluate((el, line) => {
       (el as HTMLInputElement).value = String(line);
     }, UNCHANGED_LINE);
     await drawer.locator('input[name="endLine"]').evaluate((el, line) => {
-      el.removeAttribute("min");
       (el as HTMLInputElement).value = String(line);
     }, UNCHANGED_LINE);
     await drawer.getByTestId("mutant-submit").click();

@@ -110,6 +110,93 @@ export function splitUnifiedDiff(diff: string): DiffSides | null {
   return { original: original.join("\n"), modified: modified.join("\n") };
 }
 
+export interface ParsedMutantDiff {
+  filePath: string;
+  startLine: number;
+  endLine: number;
+  originalCode: string;
+  mutatedCode: string;
+}
+
+/**
+ * Turns a `git diff` of one changed block into the fields of a mutant: the
+ * file, the 1-based line range on the original side, and the two snippets.
+ * Context lines around the change are dropped; context between changes is
+ * kept. A pure insertion keeps the context line above it (or below, at the
+ * top of the file) so the original code is never empty. Throws an Error with
+ * a user-facing message when the diff cannot describe a single mutant.
+ */
+export function parseMutantDiff(diff: string): ParsedMutantDiff {
+  const lines = diff.replace(/\r\n?/g, "\n").split("\n");
+  const files = new Set<string>();
+  let hunk: { oldStart: number; body: string[] } | null = null;
+  let hunks = 0;
+  let oldLeft = 0;
+  let newLeft = 0;
+
+  for (const line of lines) {
+    const header = line.match(HUNK_HEADER);
+    if (header) {
+      hunks += 1;
+      if (hunks > 1)
+        throw new Error("The diff has more than one hunk. Submit one changed block per mutant.");
+      hunk = { oldStart: Number(header[1]), body: [] };
+      oldLeft = header[2] === undefined ? 1 : Number(header[2]);
+      newLeft = header[4] === undefined ? 1 : Number(header[4]);
+      continue;
+    }
+    if (hunk && (oldLeft > 0 || newLeft > 0)) {
+      if (line.startsWith("\\")) continue;
+      // Editors often strip the single space of an empty context line.
+      const kind = line === "" ? " " : line[0];
+      if (kind === "-") oldLeft -= 1;
+      else if (kind === "+") newLeft -= 1;
+      else if (kind === " ") {
+        oldLeft -= 1;
+        newLeft -= 1;
+      } else throw new Error("The diff is malformed: a hunk ends before its stated length.");
+      hunk.body.push(kind + line.slice(1));
+      continue;
+    }
+    if (line.startsWith("+++ ")) {
+      const name = line.slice(4).trim().replace(/\t.*$/, "");
+      if (name !== "/dev/null") files.add(name.replace(/^b\//, ""));
+    } else if (line.startsWith("--- ") && line.slice(4).trim() === "/dev/null") {
+      throw new Error("The diff creates a new file. A mutant must change an existing file.");
+    }
+  }
+
+  if (files.size > 1)
+    throw new Error("The diff touches more than one file. Submit one changed block per mutant.");
+  if (files.size === 0 || !hunk)
+    throw new Error("Not a unified diff: expected a file header (+++ b/path) and a @@ hunk.");
+  const filePath = [...files][0];
+
+  const body = hunk.body;
+  let first = body.findIndex((l) => l[0] !== " ");
+  if (first === -1) throw new Error("The diff does not change any line.");
+  let last = body.length - 1;
+  while (body[last][0] === " ") last -= 1;
+  if (!body.slice(first, last + 1).some((l) => l[0] === "-")) {
+    if (first > 0) first -= 1;
+    else if (last < body.length - 1) last += 1;
+    else throw new Error("The diff only adds lines to an empty file.");
+  }
+
+  const oldBefore = body.slice(0, first).filter((l) => l[0] !== "+").length;
+  const span = body.slice(first, last + 1);
+  const original = span.filter((l) => l[0] !== "+").map((l) => l.slice(1));
+  const mutated = span.filter((l) => l[0] !== "-").map((l) => l.slice(1));
+  const startLine = hunk.oldStart + oldBefore;
+  return {
+    filePath,
+    startLine,
+    endLine: startLine + original.length - 1,
+    originalCode: original.join("\n"),
+    mutatedCode: mutated.join("\n"),
+  };
+}
+
 /** Extracts the first file path referenced by a unified diff, if any. */
 export function extractDiffFilePath(diff: string): string | null {
   const stats = parseDiffStats(diff);

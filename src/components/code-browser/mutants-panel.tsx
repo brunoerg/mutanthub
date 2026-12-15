@@ -27,6 +27,8 @@ interface MutantsPanelProps {
   /** Selects a mutant's whole line range. */
   onSelectRange: (start: number, end: number) => void;
   onSuggest: () => void;
+  /** Page for submitting a mutant from a pasted git diff. */
+  submitDiffHref: string;
   signedIn: boolean;
   signInHref: string;
   /** Pull request mode: whether the selected line is part of the PR diff. */
@@ -108,6 +110,7 @@ export function MutantsPanel({
   selectedLineText,
   onSelectRange,
   onSuggest,
+  submitDiffHref,
   signedIn,
   signInHref,
   pullRequest = null,
@@ -211,7 +214,11 @@ export function MutantsPanel({
           </div>
         ) : (
           <p className="text-muted-foreground text-xs">
-            Select a line in the editor to suggest a mutant.
+            Select a line in the editor to suggest a mutant, or{" "}
+            <Link href={submitDiffHref} className="underline underline-offset-2">
+              paste a git diff
+            </Link>
+            .
           </p>
         )}
       </div>

@@ -15,6 +15,9 @@ What is implemented and what is planned.
   notice for older revisions, mobile drawers.
 - Suggest-mutant drawer with pre-filled location, operator catalogue, diff generation, Monaco diff
   preview, test-evidence fields, live "possible duplicate" detection and inline validation errors.
+- Submit from a git diff (`/projects/<owner>/<repo>/submit`, "Submit a mutant" on the project
+  pages): paste one changed block, the diff is located in the file at the chosen commit and
+  previewed, then the suggest-mutant drawer opens pre-filled with it.
 - Mutant detail page: side-by-side and unified diff (copy patch), evidence, reproduction summary,
   validation timeline, Markdown discussion, full status history, duplicate and drift notices.
 - Review queue with filters, inbox/detail layout, approve / reject / needs information / mark

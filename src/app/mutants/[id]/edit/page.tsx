@@ -95,7 +95,6 @@ export default async function EditMutantPage({ params }: { params: Promise<{ id:
           mutationOperator: mutant.mutationOperator,
           originalCode: mutant.originalCode,
           mutatedCode: mutant.mutatedCode,
-          gitDiff: mutant.gitDiff,
           description: mutant.description ?? "",
           buildCommand: latest?.buildCommand ?? "",
           testCommand: latest?.testCommand ?? "",

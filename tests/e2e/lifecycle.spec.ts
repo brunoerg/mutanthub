@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { setModifiedCode } from "./monaco";
 
 /**
  * Submission lifecycle: edit -> needs information -> resubmit -> withdraw ->
@@ -25,7 +26,7 @@ async function submitMutant(page: Page, title: string): Promise<number> {
   const drawer = page.getByTestId("suggest-mutant-drawer");
   await drawer.getByTestId("mutant-title").fill(title);
   const original = await drawer.getByTestId("mutant-original").inputValue();
-  await drawer.getByTestId("mutant-mutated").fill(original.replace("5", "6"));
+  await setModifiedCode(drawer, original.replace("5", "6"));
   await drawer.getByTestId("mutant-test-command").fill("make test-ci");
   await drawer.getByTestId("mutant-environment").fill("Debian 12, gcc 14 (e2e lifecycle)");
   await drawer.getByTestId("mutant-submit").click();
@@ -48,8 +49,28 @@ test.describe("submission lifecycle", () => {
     await page.getByTestId("lifecycle-edit").click();
     await page.waitForURL(new RegExp(`/mutants/${mutantId}/edit`));
 
+    // Both sides of the diff editor are shown side by side and take typing.
+    const diff = page.getByTestId("monaco-diff");
+    for (const [side, testId] of [
+      ["original", "edit-original"],
+      ["modified", "edit-mutated"],
+    ] as const) {
+      const before = await page.getByTestId(testId).inputValue();
+      await diff.locator(`.editor.${side} .view-lines`).click();
+      await page.keyboard.press("End");
+      const typed = " /* typed */";
+      await page.keyboard.type(typed);
+      await expect(page.getByTestId(testId)).toHaveValue(`${before}${typed}`);
+      for (let i = 0; i < typed.length; i++) await page.keyboard.press("Backspace");
+      await expect(page.getByTestId(testId)).toHaveValue(before);
+    }
+
     await page.getByTestId("edit-title").fill(`${title} (edited)`);
     await page.getByTestId("edit-test-command").fill("make test-ci TFLAGS=-p");
+    // A code edit replaces the stored diff, which is what the detail page shows.
+    await diff.locator(".editor.modified .view-lines").click();
+    await page.keyboard.press("End");
+    await page.keyboard.type("/*edited*/");
     await page.getByTestId("edit-reason").fill("Added the parallel flag used in the actual run.");
     await page.getByTestId("edit-submit").click();
     await page.waitForURL(new RegExp(`/mutants/${mutantId}$`));
@@ -59,6 +80,7 @@ test.describe("submission lifecycle", () => {
     await expect(page.getByTestId("status-history")).toContainText("Added the parallel flag");
     await expect(page.getByTestId("test-evidence")).toContainText("Current evidence");
     await expect(page.getByTestId("test-evidence")).toContainText("make test-ci TFLAGS=-p");
+    await expect(page.getByTestId("monaco-diff")).toContainText("/*edited*/");
   });
 
   test("reviewer asks for information and the submitter resubmits", async ({ page }) => {
