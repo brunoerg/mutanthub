@@ -63,7 +63,7 @@ services:
       timeout: 3s
       retries: 12
 
-  # Applies pending migrations, refreshes stale mutant fingerprints and
+  # Applies pending migrations, refreshes stale mutant fingerprints and diffs, and
   # recomputes older similarity keys (reads files from GitHub), then exits.
   # The app waits for it to succeed.
   migrate:
@@ -72,7 +72,11 @@ services:
       target: builder
     image: mutanthub-tools
     command:
-      ["sh", "-c", "npx prisma migrate deploy && npm run db:refingerprint && npm run db:similarity"]
+      [
+        "sh",
+        "-c",
+        "npx prisma migrate deploy && npm run db:refingerprint && npm run db:regenerate-diffs && npm run db:similarity",
+      ]
     environment: *app-env
     depends_on:
       postgres:

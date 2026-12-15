@@ -48,8 +48,9 @@ export interface GenerateDiffInput {
 }
 
 /**
- * Builds a minimal unified diff replacing the original block with the mutated
- * block. Used to pre-fill the diff field when a contributor only pasted code.
+ * Builds a minimal unified diff turning the original block into the mutated
+ * block; lines present in both are kept as context. Used to pre-fill the diff
+ * field when a contributor only pasted code.
  */
 export function generateUnifiedDiff(input: GenerateDiffInput): string {
   const original = splitLines(input.originalCode);
@@ -57,8 +58,60 @@ export function generateUnifiedDiff(input: GenerateDiffInput): string {
   const path = input.filePath.replace(/^\/+/, "");
   const header = `--- a/${path}\n+++ b/${path}`;
   const hunk = `@@ -${input.startLine},${original.length} +${input.startLine},${mutated.length} @@`;
-  const body = [...original.map((l) => `-${l}`), ...mutated.map((l) => `+${l}`)].join("\n");
+  const body = diffLines(original, mutated).join("\n");
   return `${header}\n${hunk}\n${body}\n`;
+}
+
+/** Above this many table cells the changed block is replaced whole instead of diffed. */
+const MAX_LCS_CELLS = 1_000_000;
+
+/** Line diff (longest common subsequence) as unified diff body lines. */
+function diffLines(original: string[], mutated: string[]): string[] {
+  let start = 0;
+  while (start < original.length && start < mutated.length && original[start] === mutated[start])
+    start++;
+  let end = 0;
+  while (
+    end < original.length - start &&
+    end < mutated.length - start &&
+    original[original.length - 1 - end] === mutated[mutated.length - 1 - end]
+  )
+    end++;
+
+  const a = original.slice(start, original.length - end);
+  const b = mutated.slice(start, mutated.length - end);
+  const body = original.slice(0, start).map((l) => ` ${l}`);
+
+  if (a.length * b.length > MAX_LCS_CELLS) {
+    body.push(...a.map((l) => `-${l}`), ...b.map((l) => `+${l}`));
+  } else {
+    // lcs[i][j]: length of the longest common subsequence of a[i..] and b[j..].
+    const lcs = Array.from({ length: a.length + 1 }, () => new Array<number>(b.length + 1).fill(0));
+    for (let i = a.length - 1; i >= 0; i--)
+      for (let j = b.length - 1; j >= 0; j--)
+        lcs[i][j] = a[i] === b[j] ? lcs[i + 1][j + 1] + 1 : Math.max(lcs[i + 1][j], lcs[i][j + 1]);
+
+    let i = 0;
+    let j = 0;
+    // Additions wait here so each change lists its deletions first.
+    let added: string[] = [];
+    while (i < a.length || j < b.length) {
+      if (i < a.length && j < b.length && a[i] === b[j]) {
+        body.push(...added, ` ${a[i]}`);
+        added = [];
+        i++;
+        j++;
+      } else if (j === b.length || (i < a.length && lcs[i + 1][j] >= lcs[i][j + 1])) {
+        body.push(`-${a[i++]}`);
+      } else {
+        added.push(`+${b[j++]}`);
+      }
+    }
+    body.push(...added);
+  }
+
+  body.push(...original.slice(original.length - end).map((l) => ` ${l}`));
+  return body;
 }
 
 function splitLines(code: string): string[] {

@@ -16,6 +16,7 @@
     "db:deploy": "prisma migrate deploy",
     "db:seed": "tsx prisma/seed.ts",
     "db:refingerprint": "tsx prisma/refingerprint.ts",
+    "db:regenerate-diffs": "tsx prisma/regenerate-diffs.ts",
     "db:similarity": "tsx --conditions=react-server prisma/backfill-similarity.ts",
     "db:studio": "prisma studio",
     "db:setup": "prisma migrate deploy && tsx prisma/seed.ts",
