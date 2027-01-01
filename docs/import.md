@@ -20,7 +20,8 @@ reproduction instructions, exactly like the fields of the suggest-mutant form.
 
 1. **Check file** uploads the file and returns a report without writing anything: how many rows
    are ready, which rows are duplicates (of each other or of mutants already in the catalogue,
-   with a link) and which rows have errors, each with its row number and reason.
+   with a link), which existing mutants would be marked equivalent and which rows have errors, each
+   with its row number and reason.
 2. **Import N mutants as approved** re-validates and writes the valid rows in one transaction.
    Rows with errors or duplicates are skipped, never partially imported.
 3. The result links to the project's mutant list filtered by the new batch
@@ -67,23 +68,38 @@ mocked `curl/curl` fixture is in [`docs/examples/import-example.json`](examples/
 
 ### Row fields
 
-| Field                                                         | Required          | Notes                                                                           |
-| ------------------------------------------------------------- | ----------------- | ------------------------------------------------------------------------------- |
-| `commit`                                                      | row or `defaults` | Full 40-character SHA the tool ran against; it is recorded as a revision        |
-| `file`                                                        | yes               | Repository-relative path                                                        |
-| `startLine`                                                   | yes               | 1-based line of `originalCode` at that commit                                   |
-| `endLine`                                                     | no                | Defaults to `startLine`                                                         |
-| `originalCode`                                                | yes               | Must be found at `startLine` in the file at `commit` (whitespace-insensitive)   |
-| `mutatedCode`                                                 | yes               | Must differ from `originalCode`; empty means the lines are deleted              |
-| `diff`                                                        | no                | Unified diff; generated from the two snippets when absent                       |
-| `mutationOperator`                                            | no                | One of the catalogue values (`RELATIONAL_OPERATOR`, ...); defaults to `UNKNOWN` |
-| `title`                                                       | no                | Generated as `<operator> mutation at <file>:<line>` when absent                 |
-| `description`                                                 | no                | Markdown                                                                        |
-| `observedResult`                                              | row or `defaults` | `SURVIVED`, `KILLED` or `UNKNOWN`; becomes the mutant's initial outcome         |
-| `testCommand`                                                 | row or `defaults` | Stored as text, shown as reproduction instructions                              |
-| `environment`                                                 | no                | Free text; recommended so others can reproduce the run                          |
-| `buildCommand`, `fuzzCommand`, `testDurationSeconds`, `notes` | no                | As in the suggest-mutant form                                                   |
-| `tool.mutantId` / `externalId`                                | no                | The tool's own identifier, kept as `externalId` for traceability                |
+| Field                                                         | Required          | Notes                                                                                                                  |
+| ------------------------------------------------------------- | ----------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `commit`                                                      | row or `defaults` | Full 40-character SHA the tool ran against; it is recorded as a revision                                               |
+| `file`                                                        | yes               | Repository-relative path                                                                                               |
+| `startLine`                                                   | yes               | 1-based line of `originalCode` at that commit                                                                          |
+| `endLine`                                                     | no                | Defaults to `startLine`                                                                                                |
+| `originalCode`                                                | yes               | Must be found at `startLine` in the file at `commit` (whitespace-insensitive)                                          |
+| `mutatedCode`                                                 | yes               | Must differ from `originalCode`; empty means the lines are deleted                                                     |
+| `diff`                                                        | no                | Unified diff; generated from the two snippets when absent                                                              |
+| `mutationOperator`                                            | no                | One of the catalogue values (`RELATIONAL_OPERATOR`, ...); defaults to `UNKNOWN`                                        |
+| `title`                                                       | no                | Generated as `<operator> mutation at <file>:<line>` when absent                                                        |
+| `description`                                                 | no                | Markdown                                                                                                               |
+| `observedResult`                                              | row or `defaults` | `SURVIVED`, `KILLED` or `UNKNOWN`; becomes the mutant's initial outcome                                                |
+| `mutationStatus`                                              | no                | `EQUIVALENT` or `INVALID` classify the mutant on import, overriding `observedResult` as its outcome; row or `defaults` |
+| `testCommand`                                                 | row or `defaults` | Stored as text, shown as reproduction instructions                                                                     |
+| `environment`                                                 | no                | Free text; recommended so others can reproduce the run                                                                 |
+| `buildCommand`, `fuzzCommand`, `testDurationSeconds`, `notes` | no                | As in the suggest-mutant form                                                                                          |
+| `tool.mutantId` / `externalId`                                | no                | The tool's own identifier, kept as `externalId` for traceability                                                       |
+
+`observedResult` is what the tests reported and stays required; `mutationStatus` is the
+classification. Other `mutationStatus` values (as found in dataset exports) are accepted but the
+outcome then follows `observedResult`.
+
+To replace earlier survivors with equivalents, import the same mutations at another commit with
+`"mutationStatus": "EQUIVALENT"`: an equivalent result supersedes the non-equivalent results of the
+same mutation at any commit.
+
+When the mutant already exists at the same commit, an `EQUIVALENT` row reclassifies it instead of
+being skipped as a duplicate. The dry run lists these mutants with their current outcome. Only the
+outcome changes: the row's `notes` are kept in the status history and its other fields are ignored.
+Mutants that were rejected, withdrawn or marked duplicate are left alone, and no other
+`mutationStatus` value changes an existing mutant.
 
 `tool.name` and `tool.version` from the file (or the overrides typed on the import page) are
 stored on the batch and on every mutant, appear in the mutant's history ("Imported from mull

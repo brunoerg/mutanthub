@@ -144,6 +144,119 @@ test.describe("bulk import", () => {
     await expect(page.getByText(title)).toBeVisible();
   });
 
+  test("rows marked equivalent supersede the survivor at another commit", async ({ page }) => {
+    const title = "Equivalent: alloc padding in escape";
+    await signInAs(page, "bruno");
+    for (const [commit, mutationStatus] of [
+      ["a4c7e1f9b3d5a7c9e1f3b5d7a9c1e3f5b7d9a1c3", undefined],
+      ["e8d1c4b7a2f5e8d1c4b7a2f5e8d1c4b7a2f5e8d1", "EQUIVALENT"],
+    ]) {
+      await page.goto("/projects/curl/curl/import");
+      await page.waitForLoadState("networkidle");
+      await page.getByTestId("import-file").setInputFiles({
+        name: "equivalent.json",
+        mimeType: "application/json",
+        buffer: Buffer.from(
+          JSON.stringify({
+            defaults: {
+              commit,
+              testCommand: "make test-ci",
+              observedResult: "SURVIVED",
+              mutationStatus,
+            },
+            mutants: [
+              {
+                file: "lib/escape.c",
+                startLine: 87,
+                originalCode: "  alloc = length * 3 + 1;",
+                mutatedCode: "  alloc = length * 3 + 7;",
+                title,
+              },
+            ],
+          }),
+        ),
+      });
+      await page.getByTestId("import-dry-run").click();
+      if (mutationStatus)
+        await expect(page.getByTestId("import-related")).toContainText(
+          "SURVIVED there, EQUIVALENT here",
+        );
+      await page.getByTestId("import-commit").click();
+      await expect(page.getByTestId("import-done")).toContainText(/1 mutants? imported/);
+    }
+
+    await page.goto("/projects/curl/curl/mutants?mutationStatus=SURVIVED&superseded=only");
+    await expect(page.getByText(title)).toBeVisible();
+    await page.goto("/projects/curl/curl/mutants?mutationStatus=EQUIVALENT");
+    await expect(page.getByText(title)).toBeVisible();
+  });
+
+  test("a row marked equivalent reclassifies the mutant at the same commit", async ({ page }) => {
+    const title = "Reclassify: alloc factor in escape";
+    const check = async (mutationStatus?: string) => {
+      await page.goto("/projects/curl/curl/import");
+      await page.waitForLoadState("networkidle");
+      await page.getByTestId("import-file").setInputFiles({
+        name: "reclassify.json",
+        mimeType: "application/json",
+        buffer: Buffer.from(
+          JSON.stringify([
+            {
+              commit: "a4c7e1f9b3d5a7c9e1f3b5d7a9c1e3f5b7d9a1c3",
+              file: "lib/escape.c",
+              startLine: 87,
+              originalCode: "  alloc = length * 3 + 1;",
+              mutatedCode: "  alloc = length * 5 + 1;",
+              title,
+              testCommand: "make test-ci",
+              observedResult: "SURVIVED",
+              mutationStatus,
+              notes: mutationStatus ? "Extra padding is never read" : undefined,
+            },
+          ]),
+        ),
+      });
+      await page.getByTestId("import-dry-run").click();
+      await expect(page.getByTestId("import-report")).toBeVisible();
+    };
+    const commit = page.getByTestId("import-commit");
+
+    await signInAs(page, "bruno");
+    await check();
+    await commit.click();
+    await expect(page.getByTestId("import-done")).toContainText("1 mutant imported");
+
+    // Without the classification the same row is a plain duplicate.
+    await check();
+    await expect(page.getByTestId("import-duplicates")).toContainText("already in the catalogue");
+    await expect(commit).toBeDisabled();
+
+    await check("EQUIVALENT");
+    await expect(page.getByTestId("import-duplicates")).toHaveCount(0);
+    await expect(page.getByTestId("import-reclassified")).toContainText(
+      "SURVIVED now, EQUIVALENT after the import",
+    );
+    await expect(commit).toHaveText("Mark 1 mutant equivalent");
+    await commit.click();
+    await expect(page.getByTestId("import-done")).toContainText("1 mutant marked equivalent");
+
+    // Already equivalent: nothing left to change.
+    await check("EQUIVALENT");
+    await expect(page.getByTestId("import-duplicates")).toContainText("already in the catalogue");
+    await expect(commit).toBeDisabled();
+
+    // The one existing mutant changed; no second one was created.
+    await page.goto(`/projects/curl/curl/mutants?q=${encodeURIComponent(title)}&superseded=show`);
+    await expect(page.getByText(title, { exact: true })).toHaveCount(1);
+    await page.getByText(title, { exact: true }).click();
+    await page.waitForURL(/\/mutants\/\d+$/);
+    await expect(page.getByTestId("mutant-header").getByTestId("mutation-status")).toHaveAttribute(
+      "data-status",
+      "EQUIVALENT",
+    );
+    await expect(page.getByTestId("status-history")).toContainText("Extra padding is never read");
+  });
+
   test("a repeated statement is only linked to the same place at another commit", async ({
     page,
   }) => {

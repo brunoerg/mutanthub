@@ -26,12 +26,14 @@ interface Report {
   errors: RowIssue[];
   duplicates: RowIssue[];
   related: RowIssue[];
+  reclassified: RowIssue[];
   commits: string[];
 }
 
 interface Done {
   batchId: string;
   created: number;
+  reclassified: number;
 }
 
 /** Two-step upload: dry run with a full report, then a confirmed import. */
@@ -70,9 +72,14 @@ export function ImportWizard({ owner, repo }: { owner: string; repo: string }) {
         setReport(data.report);
         setDone(null);
       } else if (data.batchId) {
-        setDone({ batchId: data.batchId, created: data.created ?? 0 });
+        const result = {
+          batchId: data.batchId,
+          created: data.created ?? 0,
+          reclassified: data.report?.reclassified.length ?? 0,
+        };
+        setDone(result);
         setReport(data.report ?? null);
-        toast.success(`${data.created ?? 0} mutants imported`);
+        toast.success(doneLabel(result));
         router.refresh();
       }
     } catch (e) {
@@ -146,7 +153,13 @@ export function ImportWizard({ owner, repo }: { owner: string; repo: string }) {
         <Button
           type="button"
           size="sm"
-          disabled={!file || !report || report.valid === 0 || busy !== null || done !== null}
+          disabled={
+            !file ||
+            !report ||
+            report.valid + report.reclassified.length === 0 ||
+            busy !== null ||
+            done !== null
+          }
           onClick={() => void send("commit")}
           data-testid="import-commit"
         >
@@ -155,9 +168,7 @@ export function ImportWizard({ owner, repo }: { owner: string; repo: string }) {
           ) : (
             <Upload className="size-3.5" aria-hidden />
           )}
-          {report
-            ? `Import ${report.valid} mutant${report.valid === 1 ? "" : "s"} as approved`
-            : "Import"}
+          {report ? commitLabel(report) : "Import"}
         </Button>
       </div>
 
@@ -171,16 +182,18 @@ export function ImportWizard({ owner, repo }: { owner: string; repo: string }) {
       {done ? (
         <Alert data-testid="import-done">
           <CheckCircle2 className="size-4" aria-hidden />
-          <AlertTitle>{done.created} mutants imported</AlertTitle>
-          <AlertDescription>
-            <Link
-              href={`${routes.projectMutants(owner, repo)}?batch=${done.batchId}`}
-              className="underline"
-              data-testid="import-view-link"
-            >
-              View the imported mutants
-            </Link>
-          </AlertDescription>
+          <AlertTitle>{doneLabel(done)}</AlertTitle>
+          {done.created > 0 ? (
+            <AlertDescription>
+              <Link
+                href={`${routes.projectMutants(owner, repo)}?batch=${done.batchId}`}
+                className="underline"
+                data-testid="import-view-link"
+              >
+                View the imported mutants
+              </Link>
+            </AlertDescription>
+          ) : null}
         </Alert>
       ) : null}
 
@@ -189,6 +202,9 @@ export function ImportWizard({ owner, repo }: { owner: string; repo: string }) {
           <div className="grid grid-cols-2 gap-2 text-sm sm:grid-cols-4">
             <Stat label="Rows" value={report.total} />
             <Stat label="Ready to import" value={report.valid} tone="success" />
+            {report.reclassified.length > 0 ? (
+              <Stat label="To mark equivalent" value={report.reclassified.length} tone="success" />
+            ) : null}
             <Stat label="Duplicates skipped" value={report.duplicates.length} tone="muted" />
             <Stat
               label="Errors"
@@ -226,6 +242,13 @@ export function ImportWizard({ owner, repo }: { owner: string; repo: string }) {
               testId="import-duplicates"
             />
           ) : null}
+          {report.reclassified.length > 0 ? (
+            <IssueList
+              title="Existing mutants marked equivalent"
+              issues={report.reclassified}
+              testId="import-reclassified"
+            />
+          ) : null}
           {report.related.length > 0 ? (
             <IssueList
               title="Same mutation at another commit (imported, linked on the mutant page)"
@@ -237,6 +260,21 @@ export function ImportWizard({ owner, repo }: { owner: string; repo: string }) {
       ) : null}
     </div>
   );
+}
+
+const count = (n: number) => `${n} mutant${n === 1 ? "" : "s"}`;
+
+function commitLabel({ valid, reclassified }: Report): string {
+  const marked = reclassified.length;
+  if (marked === 0) return `Import ${count(valid)} as approved`;
+  if (valid === 0) return `Mark ${count(marked)} equivalent`;
+  return `Import ${count(valid)} as approved, mark ${marked} equivalent`;
+}
+
+function doneLabel({ created, reclassified }: Done): string {
+  if (reclassified === 0) return `${count(created)} imported`;
+  if (created === 0) return `${count(reclassified)} marked equivalent`;
+  return `${count(created)} imported, ${reclassified} marked equivalent`;
 }
 
 function Stat({

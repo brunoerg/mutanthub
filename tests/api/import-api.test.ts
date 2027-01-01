@@ -120,6 +120,8 @@ describe("POST /api/projects/:owner/:repo/import", () => {
       valid: 1,
       errors: [],
       duplicates: [],
+      related: [],
+      reclassified: [],
       commits: [],
     };
     dryRunMock.mockResolvedValue({ report });
