@@ -3,6 +3,7 @@ import { prisma } from "@/server/db/prisma";
 import type { Prisma } from "@/generated/prisma/client";
 import type { MutationOperator, MutationStatus, ObservedResult } from "@/generated/prisma/enums";
 import { userSummarySelect } from "./user-repository";
+import { changeStatusInTx } from "./mutant-repository";
 import { refreshSuperseded } from "./superseded";
 
 export const importBatchSelect = {
@@ -47,6 +48,13 @@ export interface ImportMutantData {
   };
 }
 
+/** An existing mutant that a row of the file marks as equivalent. */
+export interface ImportReclassification {
+  mutantId: number;
+  previousStatus: MutationStatus;
+  comment: string;
+}
+
 export const importRepository = {
   listForProject(projectId: string, take = 20) {
     return prisma.importBatch.findMany({
@@ -67,6 +75,7 @@ export const importRepository = {
   /**
    * Creates the batch and every mutant (approved, with submission and history)
    * in one transaction, then a single activity row for the whole import.
+   * Reclassified mutants get the same records as a manual classification.
    */
   createBatch(params: {
     projectId: string;
@@ -79,6 +88,7 @@ export const importRepository = {
     errorCount: number;
     report: Prisma.InputJsonValue;
     mutants: ImportMutantData[];
+    reclassify: ImportReclassification[];
   }) {
     return prisma.$transaction(
       async (tx) => {
@@ -123,7 +133,10 @@ export const importRepository = {
                     previousValue: null,
                     newValue: m.mutationStatus,
                     changedById: params.importedById,
-                    comment: "Result reported by the tool",
+                    comment:
+                      m.mutationStatus === submission.observedResult
+                        ? "Result reported by the tool"
+                        : "Classified in the imported file",
                   },
                 ],
               },
@@ -136,6 +149,19 @@ export const importRepository = {
           tx,
           params.mutants.map((m) => m.similarityKey),
         );
+        for (const r of params.reclassify) {
+          await changeStatusInTx(tx, {
+            mutantId: r.mutantId,
+            kind: "MUTATION",
+            previousValue: r.previousStatus,
+            newValue: "EQUIVALENT",
+            changedById: params.importedById,
+            comment: r.comment,
+            activityType: "MUTANT_MARKED_EQUIVALENT",
+            projectId: params.projectId,
+          });
+        }
+        if (ids.length === 0) return { batch, ids };
         await tx.activity.create({
           data: {
             type: "MUTANTS_IMPORTED",

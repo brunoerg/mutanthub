@@ -226,6 +226,73 @@ export interface CreateMutantData {
   };
 }
 
+export interface StatusChange {
+  mutantId: number;
+  kind: StatusKind;
+  previousValue: string;
+  newValue: string;
+  changedById: string;
+  comment: string | null;
+  activityType: ActivityType | null;
+  projectId: string;
+  duplicateOfId?: number | null;
+}
+
+/** Updates a status and appends its history, activity and notifications, inside `tx`. */
+export async function changeStatusInTx(tx: Prisma.TransactionClient, params: StatusChange) {
+  const data: Prisma.MutantUpdateInput =
+    params.kind === "REVIEW"
+      ? {
+          reviewStatus: params.newValue as ReviewStatus,
+          duplicateOf:
+            params.duplicateOfId === undefined
+              ? undefined
+              : params.duplicateOfId === null
+                ? { disconnect: true }
+                : { connect: { id: params.duplicateOfId } },
+        }
+      : params.kind === "MUTATION"
+        ? { mutationStatus: params.newValue as MutationStatus }
+        : {};
+
+  const updated = await tx.mutant.update({ where: { id: params.mutantId }, data });
+  // Review and mutation status both decide whether this mutant supersedes its siblings.
+  await refreshSuperseded(tx, [updated.similarityKey]);
+  await tx.mutantStatusHistory.create({
+    data: {
+      mutantId: params.mutantId,
+      kind: params.kind,
+      previousValue: params.previousValue,
+      newValue: params.newValue,
+      changedById: params.changedById,
+      comment: params.comment,
+    },
+  });
+  if (params.activityType) {
+    await tx.activity.create({
+      data: {
+        type: params.activityType,
+        actorId: params.changedById,
+        projectId: params.projectId,
+        mutantId: params.mutantId,
+        payload: {
+          kind: params.kind,
+          from: params.previousValue,
+          to: params.newValue,
+          comment: params.comment,
+        },
+      },
+    });
+    await notificationRepository.recordInTx(tx, {
+      type: params.activityType,
+      actorId: params.changedById,
+      mutantId: params.mutantId,
+      detail: params.comment,
+    });
+  }
+  return updated;
+}
+
 export const mutantRepository = {
   findDetail(id: number) {
     return prisma.mutant.findUnique({ where: { id }, include: mutantDetailInclude });
@@ -432,70 +499,8 @@ export const mutantRepository = {
   },
 
   /** Appends history + activity and updates the status in one transaction. */
-  changeStatus(params: {
-    mutantId: number;
-    kind: StatusKind;
-    previousValue: string;
-    newValue: string;
-    changedById: string;
-    comment: string | null;
-    activityType: ActivityType | null;
-    projectId: string;
-    duplicateOfId?: number | null;
-  }) {
-    const data: Prisma.MutantUpdateInput =
-      params.kind === "REVIEW"
-        ? {
-            reviewStatus: params.newValue as ReviewStatus,
-            duplicateOf:
-              params.duplicateOfId === undefined
-                ? undefined
-                : params.duplicateOfId === null
-                  ? { disconnect: true }
-                  : { connect: { id: params.duplicateOfId } },
-          }
-        : params.kind === "MUTATION"
-          ? { mutationStatus: params.newValue as MutationStatus }
-          : {};
-
-    return prisma.$transaction(async (tx) => {
-      const updated = await tx.mutant.update({ where: { id: params.mutantId }, data });
-      // Review and mutation status both decide whether this mutant supersedes its siblings.
-      await refreshSuperseded(tx, [updated.similarityKey]);
-      await tx.mutantStatusHistory.create({
-        data: {
-          mutantId: params.mutantId,
-          kind: params.kind,
-          previousValue: params.previousValue,
-          newValue: params.newValue,
-          changedById: params.changedById,
-          comment: params.comment,
-        },
-      });
-      if (params.activityType) {
-        await tx.activity.create({
-          data: {
-            type: params.activityType,
-            actorId: params.changedById,
-            projectId: params.projectId,
-            mutantId: params.mutantId,
-            payload: {
-              kind: params.kind,
-              from: params.previousValue,
-              to: params.newValue,
-              comment: params.comment,
-            },
-          },
-        });
-        await notificationRepository.recordInTx(tx, {
-          type: params.activityType,
-          actorId: params.changedById,
-          mutantId: params.mutantId,
-          detail: params.comment,
-        });
-      }
-      return updated;
-    });
+  changeStatus(params: StatusChange) {
+    return prisma.$transaction((tx) => changeStatusInTx(tx, params));
   },
 
   /** Files with the most mutants in a project. */

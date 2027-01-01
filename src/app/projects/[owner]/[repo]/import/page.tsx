@@ -98,22 +98,28 @@ export default async function ImportPage({ params }: { params: Params }) {
               <p className="text-muted-foreground text-xs">No imports yet.</p>
             ) : (
               <ul className="divide-border divide-y text-sm" data-testid="import-batches">
-                {batches.map((b) => (
-                  <li key={b.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2">
-                    <Link
-                      href={`${routes.projectMutants(owner, repo)}?batch=${b.id}`}
-                      className="font-medium hover:underline"
-                    >
-                      {b.createdCount} mutants from {b.toolName}
-                      {b.toolVersion ? ` ${b.toolVersion}` : ""}
-                    </Link>
-                    <span className="text-muted-foreground text-xs">
-                      {b.fileName ?? "file"} · {b.rowCount} rows · {b.skippedCount} skipped ·{" "}
-                      {b.errorCount} errors · {absoluteDateTime(b.createdAt)}
-                    </span>
-                    {b.importedBy ? <UserChip user={b.importedBy} size="xs" /> : null}
-                  </li>
-                ))}
+                {batches.map((b) => {
+                  // Every row is created, skipped, an error, or marked an existing mutant equivalent.
+                  const reclassified = b.rowCount - b.createdCount - b.skippedCount - b.errorCount;
+                  return (
+                    <li key={b.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2">
+                      <Link
+                        href={`${routes.projectMutants(owner, repo)}?batch=${b.id}`}
+                        className="font-medium hover:underline"
+                      >
+                        {b.createdCount} mutants from {b.toolName}
+                        {b.toolVersion ? ` ${b.toolVersion}` : ""}
+                      </Link>
+                      <span className="text-muted-foreground text-xs">
+                        {b.fileName ?? "file"} · {b.rowCount} rows ·{" "}
+                        {reclassified > 0 ? `${reclassified} marked equivalent · ` : ""}
+                        {b.skippedCount} skipped · {b.errorCount} errors ·{" "}
+                        {absoluteDateTime(b.createdAt)}
+                      </span>
+                      {b.importedBy ? <UserChip user={b.importedBy} size="xs" /> : null}
+                    </li>
+                  );
+                })}
               </ul>
             )}
           </Section>
@@ -128,7 +134,10 @@ export default async function ImportPage({ params }: { params: Params }) {
               <span className="font-mono">commit</span>,{" "}
               <span className="font-mono">testCommand</span> and{" "}
               <span className="font-mono">observedResult</span> may come from{" "}
-              <span className="font-mono">defaults</span>. See{" "}
+              <span className="font-mono">defaults</span>. Set{" "}
+              <span className="font-mono">mutationStatus</span> to{" "}
+              <span className="font-mono">EQUIVALENT</span> or{" "}
+              <span className="font-mono">INVALID</span> to import mutants already classified. See{" "}
               <Link href="/docs/import" className="underline">
                 the import guide
               </Link>{" "}

@@ -122,6 +122,25 @@ describe("prepareRow", () => {
     if (!noResult.ok) expect(noResult.issue.message).toMatch(/observedResult/);
   });
 
+  it("takes EQUIVALENT and INVALID from mutationStatus, otherwise follows observedResult", () => {
+    const outcome = (raw: object, d: ImportDefaults = defaults) => {
+      const r = prepareRow({ ...row, ...raw }, 0, d, {});
+      return r.ok ? [r.row.observedResult, r.row.mutationStatus] : r.issue.message;
+    };
+    expect(outcome({})).toEqual(["SURVIVED", "SURVIVED"]);
+    expect(outcome({ mutationStatus: "EQUIVALENT" })).toEqual(["SURVIVED", "EQUIVALENT"]);
+    expect(outcome({ mutationStatus: "INVALID" })).toEqual(["SURVIVED", "INVALID"]);
+    // A re-run of an exported row that only updated observedResult.
+    expect(outcome({ mutationStatus: "SURVIVED", observedResult: "KILLED" })).toEqual([
+      "KILLED",
+      "KILLED",
+    ]);
+    const equivalents: ImportDefaults = { ...defaults, mutationStatus: "EQUIVALENT" };
+    expect(outcome({}, equivalents)).toEqual(["SURVIVED", "EQUIVALENT"]);
+    expect(outcome({ mutationStatus: "SURVIVED" }, equivalents)).toEqual(["SURVIVED", "SURVIVED"]);
+    expect(outcome({ mutationStatus: "equivalent" })).toMatch(/^mutationStatus: /);
+  });
+
   it("accepts a row without mutatedCode as a deletion", () => {
     const result = prepareRow({ ...row, mutatedCode: "" }, 0, defaults, {});
     expect(result.ok).toBe(true);

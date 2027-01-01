@@ -4,6 +4,7 @@ import {
   commitShaSchema,
   filePathSchema,
   mutationOperatorSchema,
+  mutationStatusSchema,
   observedResultSchema,
 } from "@/lib/validation/schemas";
 import { generateTitle } from "@/domain/mutants/title";
@@ -47,6 +48,7 @@ export const importDefaultsSchema = z.object({
   environment: optional(LIMITS.environment),
   testDurationSeconds: optionalNumber,
   observedResult: observedResultSchema.optional(),
+  mutationStatus: mutationStatusSchema.optional(),
   mutationOperator: mutationOperatorSchema.optional(),
 });
 
@@ -65,6 +67,8 @@ export const importRowSchema = z
     title: optional(LIMITS.title),
     description: optional(LIMITS.description),
     observedResult: observedResultSchema.optional(),
+    /** Only EQUIVALENT and INVALID matter here; see resolveOutcome. */
+    mutationStatus: mutationStatusSchema.optional(),
     buildCommand: optional(LIMITS.command),
     testCommand: optional(LIMITS.command),
     fuzzCommand: optional(LIMITS.command),
@@ -100,6 +104,8 @@ export interface ImportRow {
   title: string;
   description: string | null;
   observedResult: z.infer<typeof observedResultSchema>;
+  /** The mutant's initial outcome. */
+  mutationStatus: z.infer<typeof mutationStatusSchema>;
   buildCommand: string | null;
   testCommand: string;
   fuzzCommand: string | null;
@@ -114,6 +120,21 @@ export interface RowIssue {
   message: string;
   /** For duplicates and related rows: the id of the mutant that already exists. */
   existingId?: number;
+}
+
+/**
+ * EQUIVALENT and INVALID are classifications no test run can report, so the
+ * file states them in `mutationStatus`. Any other value follows the observed
+ * result: exported rows carry both fields, and a re-run that only updates
+ * `observedResult` must not keep the old outcome.
+ */
+function resolveOutcome(
+  observedResult: ImportRow["observedResult"],
+  mutationStatus: ImportRow["mutationStatus"] | undefined,
+): ImportRow["mutationStatus"] {
+  return mutationStatus === "EQUIVALENT" || mutationStatus === "INVALID"
+    ? mutationStatus
+    : observedResult;
 }
 
 /** Applies batch defaults and produces a complete row, or the first validation problem. */
@@ -171,6 +192,7 @@ export function prepareRow(
     title: r.title ?? generateTitle({ mutationOperator, filePath: r.file, startLine: r.startLine }),
     description: r.description ?? null,
     observedResult,
+    mutationStatus: resolveOutcome(observedResult, r.mutationStatus ?? defaults.mutationStatus),
     buildCommand: r.buildCommand ?? defaults.buildCommand ?? null,
     testCommand,
     fuzzCommand: r.fuzzCommand ?? defaults.fuzzCommand ?? null,

@@ -11,10 +11,15 @@ import { enforceRateLimit } from "@/server/infra/rate-limit";
 import { getGitHubClient } from "@/server/github";
 import { isGitHubError } from "@/server/github/types";
 import { auditRepository } from "@/server/repositories/audit-repository";
-import { importRepository, type ImportMutantData } from "@/server/repositories/import-repository";
+import {
+  importRepository,
+  type ImportMutantData,
+  type ImportReclassification,
+} from "@/server/repositories/import-repository";
 import { mutantRepository } from "@/server/repositories/mutant-repository";
 import { notificationRepository } from "@/server/repositories/notification-repository";
 import type { Prisma, Project, Revision } from "@/generated/prisma/client";
+import type { ReviewStatus } from "@/generated/prisma/enums";
 import { projectService } from "./project-service";
 import { pullRequestService } from "./pull-request-service";
 import { similarityKeyFromContent, type SimilarityKeyResult } from "./similarity";
@@ -33,12 +38,18 @@ export interface ImportReport {
    * (e.g. an earlier run). Informational: the row is still imported.
    */
   related: RowIssue[];
+  /** Rows marked EQUIVALENT whose mutant already exists at that commit: it is reclassified. */
+  reclassified: RowIssue[];
   /** Distinct commits referenced by valid rows. */
   commits: string[];
 }
 
+/** Mutants a reviewer or their author closed are never reclassified by an import. */
+const CLOSED_REVIEW_STATUSES: ReviewStatus[] = ["REJECTED", "DUPLICATE", "WITHDRAWN"];
+
 interface Prepared {
   rows: ImportRow[];
+  reclassify: ImportReclassification[];
   report: ImportReport;
   revisions: Map<string, Revision>;
   fingerprints: Map<number, string>;
@@ -77,7 +88,8 @@ export const importService = {
       windowMs: 60 * 60 * 1000,
     });
     const prepared = await prepare(project, text, fileName, override);
-    if (prepared.rows.length === 0) throw validationError("Nothing to import: no valid rows");
+    if (prepared.rows.length === 0 && prepared.reclassify.length === 0)
+      throw validationError("Nothing to import: no valid rows");
 
     const mutants: ImportMutantData[] = prepared.rows.map((r) => ({
       revisionId: prepared.revisions.get(r.commit)!.id,
@@ -100,7 +112,7 @@ export const importService = {
       description: r.description,
       fingerprint: prepared.fingerprints.get(r.index)!,
       ...prepared.similarityKeys.get(r.index)!,
-      mutationStatus: r.observedResult,
+      mutationStatus: r.mutationStatus,
       externalId: r.externalId,
       submission: {
         buildCommand: r.buildCommand,
@@ -127,9 +139,11 @@ export const importService = {
           errors: prepared.report.errors,
           duplicates: prepared.report.duplicates,
           related: prepared.report.related,
+          reclassified: prepared.report.reclassified,
         }),
       ) as Prisma.InputJsonValue,
       mutants,
+      reclassify: prepared.reclassify,
     });
 
     await auditRepository.record({
@@ -142,11 +156,13 @@ export const importService = {
         batchId: batch.id,
         tool: prepared.report.toolName,
         created: ids.length,
+        reclassified: prepared.reclassify.length,
         skipped: prepared.report.duplicates.length,
         errors: prepared.report.errors.length,
       },
     });
-    await notifyReviewers(project, principal!.id, ids.length, prepared.report.toolName);
+    if (ids.length > 0)
+      await notifyReviewers(project, principal!.id, ids.length, prepared.report.toolName);
     // Rows on a PR head show up on that PR (and may supersede earlier pushes): update its check.
     const pullRequestIds = new Set(
       [...prepared.revisions.values()].map((r) => r.pullRequestId).filter((id) => id !== null),
@@ -227,6 +243,8 @@ async function prepare(
   const fingerprints = new Map<number, string>();
   const similarityKeys = new Map<number, SimilarityKeyResult>();
   const related: RowIssue[] = [];
+  const reclassified: RowIssue[] = [];
+  const reclassify: ImportReclassification[] = [];
   const seen = new Map<string, number>();
   const accepted: ImportRow[] = [];
   for (const row of rows) {
@@ -290,6 +308,26 @@ async function prepare(
       continue;
     }
     const existing = await mutantRepository.findByFingerprint(fingerprint);
+    const live = existing.filter((m) => !CLOSED_REVIEW_STATUSES.includes(m.reviewStatus));
+    if (
+      row.mutationStatus === "EQUIVALENT" &&
+      live.length > 0 &&
+      live.every((m) => m.mutationStatus !== "EQUIVALENT")
+    ) {
+      const [target] = live;
+      seen.set(fingerprint, row.index);
+      reclassify.push({
+        mutantId: target.id,
+        previousStatus: target.mutationStatus,
+        comment: ["Classified in the imported file.", row.notes].filter(Boolean).join("\n"),
+      });
+      reclassified.push({
+        index: row.index,
+        message: `#${target.id}: ${target.mutationStatus} now, EQUIVALENT after the import`,
+        existingId: target.id,
+      });
+      continue;
+    }
     if (existing.length > 0) {
       duplicates.push({
         index: row.index,
@@ -311,7 +349,7 @@ async function prepare(
       const more = earlierRuns.length > 1 ? ` (and ${earlierRuns.length - 1} more)` : "";
       related.push({
         index: row.index,
-        message: `same mutation as #${latest.id}${more} at ${latest.revision.commitSha.slice(0, 7)}:${latest.startLine}: ${latest.mutationStatus} there, ${row.observedResult} here`,
+        message: `same mutation as #${latest.id}${more} at ${latest.revision.commitSha.slice(0, 7)}:${latest.startLine}: ${latest.mutationStatus} there, ${row.mutationStatus} here`,
         existingId: latest.id,
       });
     }
@@ -331,9 +369,10 @@ async function prepare(
     errors,
     duplicates,
     related,
+    reclassified,
     commits: [...revisions.keys()],
   };
-  return { rows: accepted, report, revisions, fingerprints, similarityKeys };
+  return { rows: accepted, reclassify, report, revisions, fingerprints, similarityKeys };
 }
 
 /** One notification per reviewer for the whole batch. */
